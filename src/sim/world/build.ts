@@ -14,6 +14,8 @@ import type { PbrLibrary } from './pbr/library';
 import { patchProjected, type PbrGlobals, type ProjectedHandle } from './pbr/shader';
 import { DECALS, DECAL_GRID, type DecalId, type MatId } from './pbr/recipes';
 import { FAR_MATS } from './pbr/jobs';
+import { coniferCrown, crownCore, crownLeaves, leafTexture, patchFoliage, trunk } from '../render/lowpoly';
+import { buildSky, type Sky } from './sky';
 import { BAKE_RECT, bakeShadows, bakeSplat, SUN_OFFSET } from './bake';
 import { createWorldUniforms, patchWorldMaterial, type WorldUniforms } from './shading';
 import { LEVEL_SPEC, type QualityLevel } from '../render/quality';
@@ -283,7 +285,9 @@ export interface BuiltWorld {
   /** Mapa de entorno estático: reflejo falso del cielo en el asfalto mojado y los charcos. */
   setEnvMap(env: THREE.Texture | null): void;
   /** Tiempo: tono del cielo y la sierra, y asfalto mojado (0–1). */
-  setWeather(tint: number, wet: number): void;
+  setWeather(tint: number, wet: number, clouds: number): void;
+  /** Viento en los árboles y movimiento de las nubes (segundos). */
+  setTime(t: number): void;
   /** Culling por distancia y LOD simple: muestra u oculta trozos según la cámara. */
   cull(camera: THREE.Vector3): void;
   /** Trozos visibles tras el último `cull` (para depurar). */
@@ -292,24 +296,6 @@ export interface BuiltWorld {
 }
 
 const isCity = (x: number, z: number) => Math.abs(x) < 280 && Math.abs(z) < 218;
-
-/** Cúpula de cielo con degradado por vértice (sin texturas ni shaders propios). */
-function buildSky(radius: number, horizon: THREE.Color, zenith: THREE.Color): THREE.Mesh {
-  const g = new THREE.SphereGeometry(radius, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2 + 0.15);
-  const pos = g.attributes.position!;
-  const cols: number[] = [];
-  const c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const h = Math.max(0, pos.getY(i) / radius);
-    c.copy(horizon).lerp(zenith, Math.pow(h, 0.6));
-    cols.push(c.r, c.g, c.b);
-  }
-  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
-  m.renderOrder = -10;
-  m.frustumCulled = false;
-  return m;
-}
 
 /**
  * Sierra en el horizonte, pegada al cielo (sigue a la cámara como un fondo):
@@ -369,8 +355,8 @@ interface Chunk {
   obj: THREE.Object3D;
   center: THREE.Vector3;
   radius: number;
-  /** 'far' = distancia de dibujado; 'detail' = distancia de detalle; 'trees' = 0,8 × dibujado. */
-  kind: 'far' | 'detail' | 'trees';
+  /** 'far' = distancia de dibujado; 'detail' = distancia de detalle; 'trees' = 0,8 × dibujado; 'treesNear' / 'treesFar' = copa con hojas o simplificada. */
+  kind: 'far' | 'detail' | 'trees' | 'treesNear' | 'treesFar';
 }
 
 /** Capa de los detalles (azoteas, troncos, sombras falsas): la vista principal la dibuja, los retrovisores no. */
@@ -486,10 +472,10 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
   const parkPoly = parkBlock.corners.map((c) => ({ x: c.x, z: c.z }));
   const city = map.cityOutline();
   const courtyard = new THREE.Color(0x9a958a);
-  const lawn = new THREE.Color(0x6f8a52);
-  const grass = new THREE.Color(0x5f7a45);
-  const grass2 = new THREE.Color(0x6e8a4e);
-  const park = new THREE.Color(0x5c8a4a);
+  const lawn = new THREE.Color(0x7d9260);
+  const grass = new THREE.Color(0x7b8a58);
+  const grass2 = new THREE.Color(0x8b9462);
+  const park = new THREE.Color(0x748f58);
   for (let i = 0; i < gp.count; i++) {
     const x = gp.getX(i);
     const z = gp.getZ(i);
@@ -646,9 +632,9 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
   // Asfalto con relieve (normal map) y rugosidad; rodadas más lisas, arcén más rugoso.
   // El albedo ya trae el color; AO + rugosidad van empaquetados en un solo mapa (uPk).
   const asphaltPk = { uPk: { value: pbr('asphalt').packed as THREE.Texture } };
-  const asphaltMat = mat(new THREE.MeshStandardMaterial({ color: 0xf2f2f2, map: pbr('asphalt').albedo, normalMap: pbr('asphalt').normal, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(1, 1) }));
+  const asphaltMat = mat(new THREE.MeshStandardMaterial({ color: 0xf2f2f2, map: pbr('asphalt').albedo, normalMap: pbr('asphalt').normal, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.6, 0.6) }));
   patchWorldMaterial(asphaltMat, 'asphalt', u, pg, { macro: 0.3, detail: 0.45, extra: asphaltPk });
-  const rampMat = mat(new THREE.MeshStandardMaterial({ color: 0xffffff, map: pbr('asphalt').albedo, normalMap: pbr('asphalt').normal, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(1, 1), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  const rampMat = mat(new THREE.MeshStandardMaterial({ color: 0xffffff, map: pbr('asphalt').albedo, normalMap: pbr('asphalt').normal, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.6, 0.6), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
   patchWorldMaterial(rampMat, 'asphalt', u, pg, { macro: 0.3, detail: 0.45, extra: asphaltPk });
   // Pintura vial con desgaste (se descarta donde se ha borrado), grano y relieve propios.
   const paintMat = mat(new THREE.MeshLambertMaterial({ color: 0xf4f1e8, map: pbr('line').albedo, normalMap: pbr('line').normal, alphaMap: tex.wear, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
@@ -754,7 +740,7 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
   const hillGeo = new THREE.ExtrudeGeometry(hill, { depth: T.x1 - T.x0, bevelEnabled: false, curveSegments: 10 });
   hillGeo.rotateY(-Math.PI / 2);
   hillGeo.translate(T.x1, -0.2, T.z);
-  add(hillGeo, mat(new THREE.MeshLambertMaterial({ color: 0x55703e })), { receive: true });
+  add(hillGeo, project(mat(new THREE.MeshLambertMaterial({ color: 0x7f8f5c })), 'grassA', 7, { albedo: 1.15, detail: 0 }), { receive: true });
   const lining = new Geo();
   const inset = 0.15;
   lining.quad([T.x0, T.height - inset, T.z - T.halfWidth], [T.x1, T.height - inset, T.z - T.halfWidth], [T.x1, T.height - inset, T.z + T.halfWidth], [T.x0, T.height - inset, T.z + T.halfWidth], [0, -1, 0]);
@@ -770,29 +756,24 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
   add(lampsT.build(), mat(new THREE.MeshBasicMaterial({ color: 0xffe2a8 })));
 
   // --- Árboles y farolas: instanciados y agrupados por trozos ---
-  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.25, 2.4, 6);
-  trunkGeo.translate(0, 1.2, 0);
-  const crownGeo = new THREE.IcosahedronGeometry(2, 0);
-  crownGeo.translate(0, 3.6, 0);
-  // Dos copas por árbol caducifolio (más natural) y coníferas en el campo
-  const crown2 = new THREE.IcosahedronGeometry(1.4, 0);
-  crown2.translate(0.9, 4.6, 0.3);
-  const mergedCrown = new THREE.BufferGeometry();
-  {
-    const flat = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
-    const a = flat(crownGeo), b2 = flat(crown2);
-    const pos = new Float32Array([...(a.attributes.position!.array as Float32Array), ...(b2.attributes.position!.array as Float32Array)]);
-    mergedCrown.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    mergedCrown.computeVertexNormals();
-    a.dispose();
-    b2.dispose();
-  }
-  const conifer = new THREE.ConeGeometry(1.9, 6.5, 7);
-  conifer.translate(0, 5.2, 0);
+  // Cerca: masa interior + planos con hojas. Lejos (o en calidad Baja): solo la masa, algo mayor.
+  const trunkGeo = trunk();
+  const coreGeo = crownCore(0.84, 0);
+  const leavesGeo = crownLeaves(17);
+  const farCrownGeo = crownCore(1.18, 1, 3);
+  const conifer = coniferCrown();
   const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  disposables.push(trunkGeo, crownGeo, crown2, mergedCrown, conifer, blobGeo);
-  const trunkMat = mat(new THREE.MeshLambertMaterial({ color: 0x6b4f35 }));
-  const crownMat = mat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  const leafTex = leafTexture();
+  disposables.push(trunkGeo, coreGeo, leavesGeo, farCrownGeo, conifer, blobGeo, leafTex);
+  const wind = { value: 0 };
+  const trunkMat = project(mat(new THREE.MeshLambertMaterial({ color: 0xb59a80 })), 'dirt', 0.8, { albedo: 2.2, detail: 0 });
+  const crownMat = mat(new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }));
+  const coniferMat = mat(new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide }));
+  // Hojas recortadas con alphaTest (sin ordenar ni mezclar); con MSAA los bordes salen suaves.
+  const leafMat = mat(new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, map: leafTex, alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide }));
+  patchFoliage(crownMat, wind, false);
+  patchFoliage(coniferMat, wind, false);
+  patchFoliage(leafMat, wind, true);
   const blobMat = mat(new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: blob, transparent: true, opacity: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
   const inBake = (x: number, z: number) => x > BAKE_RECT.x0 && z > BAKE_RECT.z0 && x < BAKE_RECT.x0 + BAKE_RECT.size && z < BAKE_RECT.z0 + BAKE_RECT.size;
   const isConifer = (i: number, t: V2) => !isCity(t.x, t.z) && i % 2 === 0;
@@ -828,8 +809,10 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
     const nCon = ids.filter((i) => isConifer(i, map.trees[i]!)).length;
     const nBlob = ids.filter((i) => !inBake(map.trees[i]!.x, map.trees[i]!.z)).length;
     const trunks = instanced(trunkGeo, trunkMat, ids.length);
-    const crowns = instanced(mergedCrown, crownMat, ids.length - nCon);
-    const cones = instanced(conifer, crownMat, nCon);
+    const cores = instanced(coreGeo, crownMat, ids.length - nCon);
+    const leaves = instanced(leavesGeo, leafMat, ids.length - nCon);
+    const crowns = instanced(farCrownGeo, crownMat, ids.length - nCon);
+    const cones = instanced(conifer, coniferMat, nCon);
     const blobs = instanced(blobGeo, blobMat, nBlob);
     blobs.renderOrder = 1;
     let ci = 0, ki = 0, bi = 0;
@@ -845,7 +828,12 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
         cones.setColorAt(ki++, tint.setHSL(0.33 + ((i * 7) % 10) / 300, 0.4, 0.2 + ((i * 17) % 10) / 120));
       } else {
         crowns.setMatrixAt(ci, m4);
-        crowns.setColorAt(ci++, tint.setHSL(0.24 + ((i * 13) % 10) / 160, 0.42, 0.17 + ((i * 31) % 10) / 110));
+        tint.setHSL(0.235 + ((i * 13) % 10) / 170, 0.4, 0.2 + ((i * 31) % 10) / 120);
+        crowns.setColorAt(ci, tint);
+        for (const im of [cores, leaves]) im.setMatrixAt(ci, m4);
+        cores.setColorAt(ci, tint);
+        // El color de la hoja ya va en la textura: aquí solo se varía el tono de cada árbol
+        leaves.setColorAt(ci++, tint.lerp(new THREE.Color(0.55, 0.6, 0.4), 0.62));
       }
       if (!inBake(t.x, t.z)) {
         // Sombra falsa desplazada según el sol (fuera de la zona horneada)
@@ -855,7 +843,11 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
       }
     });
     register(trunks, 'detail');
-    register(crowns, 'trees');
+    register(crowns, 'treesFar');
+    register(cores, 'treesNear');
+    register(leaves, 'treesNear');
+    // Los retrovisores (256 × 128 px) solo ven la masa de la copa
+    leaves.layers.set(DETAIL_LAYER);
     register(cones, 'trees');
     register(blobs, 'detail');
   }
@@ -891,12 +883,13 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
   // --- Horizonte: cielo y sierra (siguen a la cámara; radio menor que la distancia de dibujado mínima)
   const horizon = new THREE.Color(0xdbe6ef);
   const sky = new THREE.Group();
-  const dome = buildSky(400, horizon, new THREE.Color(0x5d8fd0));
+  const skyDome: Sky = buildSky(400, horizon, new THREE.Color(0x3f79c4));
+  const dome = skyDome.mesh;
   const mountains = new THREE.Mesh(buildMountains(390, horizon), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false }));
   mountains.renderOrder = -9;
   mountains.frustumCulled = false;
   sky.add(dome, mountains);
-  disposables.push(dome.geometry, dome.material as THREE.Material, mountains.geometry, mountains.material as THREE.Material);
+  disposables.push(skyDome, mountains.geometry, mountains.material as THREE.Material);
   group.add(sky);
 
   // --- Decals: marcas de frenada, parches, manchas, grietas selladas, tapas… (planos con un único atlas)
@@ -996,11 +989,15 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
       degrade = step;
       applyPbr();
     },
+    setTime(t) {
+      wind.value = t;
+      skyDome.time.value = t;
+    },
     setEnvMap(e) {
       env = e;
     },
-    setWeather(tint, wet) {
-      (dome.material as THREE.MeshBasicMaterial).color.setHex(tint);
+    setWeather(tint, wet, clouds) {
+      skyDome.setWeather(tint, clouds);
       (mountains.material as THREE.MeshBasicMaterial).color.setHex(tint);
       // Mojado: el shader oscurece el asfalto, baja su rugosidad y forma charcos. El reflejo de los
       // charcos es el mapa de entorno estático (cielo): nunca se calcula un reflejo en tiempo real.
@@ -1018,9 +1015,10 @@ export function buildWorld(map: WorldMap, startLevel: QualityLevel, lib: PbrLibr
     cull(cam) {
       visible = 0;
       for (const c of chunks) {
-        const lim = c.kind === 'detail' ? spec.detail : c.kind === 'trees' ? spec.far * 0.8 : spec.far;
+        const lim = c.kind === 'detail' ? spec.detail : c.kind.startsWith('trees') ? spec.far * 0.8 : spec.far;
         const d = Math.hypot(c.center.x - cam.x, c.center.z - cam.z) - c.radius;
-        c.obj.visible = d < lim;
+        const near = d < spec.leaves;
+        c.obj.visible = d < lim && (c.kind === 'treesNear' ? near : c.kind === 'treesFar' ? !near : true);
         if (c.obj.visible) visible++;
       }
     },

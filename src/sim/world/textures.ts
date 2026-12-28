@@ -356,8 +356,9 @@ export function shopTexture(f: number) {
         ctx.fillStyle = 'rgba(40,30,20,0.5)';
         ctx.fillRect(x0 + 10, y, 150, 3);
         for (let x = x0 + 12; x < x0 + 156; x += 8 + r() * 8) {
-          ctx.fillStyle = `hsla(${r() * 360},45%,${45 + r() * 20}%,0.7)`;
-          ctx.fillRect(x, y - 6 - r() * 10, 5, 16);
+          ctx.fillStyle = `hsla(${20 + r() * 40},${8 + r() * 22}%,${34 + r() * 26}%,0.75)`;
+          const hh = 6 + r() * 13;
+          ctx.fillRect(x, y - hh, 4 + r() * 4, hh);
         }
       }
       ctx.fillStyle = 'rgba(255,255,255,0.16)';

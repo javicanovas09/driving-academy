@@ -202,3 +202,11 @@ La simulación recibe una `Session` opcional: aplica su configuración inicial (
 - **Efectos:** `lug` (motor ahogado) y `jerk` (tirón) mueven la cámara y el volante; al calarse hay cabeceo, sonido, testigos rojos en el cuadro y aviso «Motor calado» hasta volver a arrancar.
 - **Cambio automático** (`assist.ts`, `stepAutoBox` + `noStall`): marchas y embrague solos, sin calado. La palanca pasa a R / N / D.
 - **Examen:** cada calado es una falta con zona, momento y causa. Leve si es puntual; deficiente si ocurre en un cruce (o a menos de 10 m de su línea) con algún vehículo acercándose a menos de 45 m.
+
+## 19. Modelos ligeros, cielo y mapa (mejora posterior)
+
+- **`render/carPaint.ts`**: detalles de la chapa como funciones de distancia en el shader (`patchBody`, `patchCabin`). Las derivadas (`fwidth`) se calculan siempre fuera de los `if`. Las luces son uniforms (`CarLights`).
+- **`render/lowpoly.ts`**: geometrías instanciadas de coches de la IA, peatones y árboles, con colores por vértice. El tipo de coche sale de su `id` (`carKindOf`), así no cambia de forma.
+- **Árboles**: trozos `treesNear` (masa interior + hojas con `alphaTest`) y `treesFar` (solo masa); la distancia es `LevelSpec.leaves`. Las hojas están en la capa de detalle: los retrovisores no las dibujan.
+- **`world/sky.ts`**: nubes en el shader de la cúpula (dos lecturas de una textura de ruido).
+- **`hud/mapDraw.ts`**: una sola función dibuja el minimapa (`MapPanel.tsx`) y la pantalla del salpicadero.

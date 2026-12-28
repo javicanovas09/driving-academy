@@ -30,6 +30,8 @@ export interface LevelSpec {
   far: number;
   /** Distancia a la que se dejan de dibujar detalles (azoteas, sombras falsas, troncos). */
   detail: number;
+  /** Distancia hasta la que los árboles llevan hojas (menos = copa simplificada). */
+  leaves: number;
   /** Factor de tamaño de las texturas (1 = 1024 px para el asfalto). */
   tex: number;
   /** Los retrovisores se vuelven a dibujar cada N fotogramas. */
@@ -37,9 +39,9 @@ export interface LevelSpec {
 }
 
 export const LEVEL_SPEC: Record<QualityLevel, LevelSpec> = {
-  alto: { shadowMap: 1024, far: 900, detail: 260, tex: 1, mirrorEvery: 1 },
-  medio: { shadowMap: 512, far: 650, detail: 170, tex: 0.5, mirrorEvery: 1 },
-  bajo: { shadowMap: 0, far: 420, detail: 100, tex: 0.25, mirrorEvery: 2 },
+  alto: { shadowMap: 1024, far: 900, detail: 260, leaves: 70, tex: 1, mirrorEvery: 1 },
+  medio: { shadowMap: 512, far: 650, detail: 170, leaves: 40, tex: 0.5, mirrorEvery: 1 },
+  bajo: { shadowMap: 0, far: 420, detail: 100, leaves: -10000, tex: 0.25, mirrorEvery: 2 },
 };
 
 export const RATIO_MIN = 0.6;

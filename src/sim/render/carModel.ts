@@ -24,6 +24,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CAR } from '../vehicle/specs';
 import type { VehicleState } from '../vehicle/vehicle';
 import { decorTexture, shapeTexture } from './mirrorLook';
+import { ARCH_CUT, createCarLights, patchBody, patchCabin, plateTexture } from './carPaint';
 import type { PbrLibrary } from '../world/pbr/library';
 import { patchProjected, type PbrGlobals } from '../world/pbr/shader';
 
@@ -49,6 +50,8 @@ export interface CarModel {
   kick(amount: number): void;
   /** 0–1: vibración del volante cuando el motor se viene abajo. */
   setVibration(k: number): void;
+  /** Pantalla central del salpicadero: llamar pocas veces por segundo. */
+  drawScreen(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void): void;
   dispose(): void;
 }
 
@@ -81,11 +84,7 @@ function bodyBottom(z: number) {
   let y = 0.22;
   if (z > 1.8) y += 0.2 * ((z - 1.8) / 0.3) ** 2;
   if (z < -1.85) y += 0.16 * ((-1.85 - z) / 0.25) ** 2;
-  // Pasos de rueda
-  for (const zw of [AXLE, -AXLE]) {
-    const d = (z - zw) / ARCH_R;
-    if (Math.abs(d) < 1) y = Math.max(y, 0.13 + 0.56 * Math.sqrt(1 - d * d));
-  }
+  // Los pasos de rueda se recortan en el shader (patchBody): la chapa queda lisa.
   return y;
 }
 
@@ -95,7 +94,7 @@ const WS_TOP = 0.36;
 /** Altura del techo del habitáculo (parabrisas, techo, luneta). */
 function cabinTop(z: number) {
   if (z > WS_TOP) return 1.44 - (1.44 - bodyTop(0.98)) * ((z - WS_TOP) / (0.98 - WS_TOP)) ** 1.15; // parabrisas
-  if (z < -1.28) return 1.45 - (1.45 - 1.0) * ((-1.28 - z) / 0.66) ** 1.4; // luneta
+  if (z < -1.28) return 1.45 - (1.45 - 0.92) * ((-1.28 - z) / 0.66) ** 1.4; // luneta
   return 1.44 + 0.012 * Math.cos(((z + 0.6) / 0.7) * 1.2); // techo con ligera curva
 }
 
@@ -115,8 +114,10 @@ interface Section {
  * en un trapecio. `deform` permite pliegues. Devuelve una geometría indexada
  * con normales suaves y, si se da `classify`, grupos de material por cara.
  */
-function loft(sections: Section[], ring: number, n: number, opts: { deform?: (x: number, y: number, s: Section, top: boolean) => number; classify?: (c: THREE.Vector3, nrm: THREE.Vector3, s: Section) => number; caps?: boolean } = {}) {
+function loft(sections: Section[], ring: number, n: number, opts: { deform?: (x: number, y: number, s: Section, top: boolean) => number; classify?: (c: THREE.Vector3, nrm: THREE.Vector3, s: Section) => number; caps?: boolean; sectionUv?: boolean } = {}) {
   const pos: number[] = [];
+  /** Coordenadas dentro de la sección (−1..1), para situar las lunas en el shader. */
+  const su: number[] = [];
   const e = 2 / n;
   for (const s of sections) {
     const yc = (s.yb + s.yt) / 2, h = (s.yt - s.yb) / 2;
@@ -129,6 +130,7 @@ function loft(sections: Section[], ring: number, n: number, opts: { deform?: (x:
       let y = yc + uy * h;
       if (opts.deform) y += opts.deform(x, y, s, uy > 0.2);
       pos.push(x, y, s.z);
+      su.push(ux, uy);
     }
   }
   const groups: number[][] = [[], [], []];
@@ -175,6 +177,7 @@ function loft(sections: Section[], ring: number, n: number, opts: { deform?: (x:
         sy += pos[(si * ring + k) * 3 + 1]!;
       }
       pos.push(sx / ring, sy / ring, s.z + (flip ? -0.02 : 0.02));
+      su.push(0, 0);
       for (let k = 0; k < ring; k++) {
         const k1 = (k + 1) % ring;
         if (flip) push(ci, si * ring + k1, si * ring + k, s);
@@ -184,6 +187,7 @@ function loft(sections: Section[], ring: number, n: number, opts: { deform?: (x:
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  if (opts.sectionUv) g.setAttribute('aU', new THREE.Float32BufferAttribute(su, 2));
   const all: number[] = [];
   let start = 0;
   groups.forEach((list, gi) => {
@@ -195,24 +199,6 @@ function loft(sections: Section[], ring: number, n: number, opts: { deform?: (x:
   g.setIndex(all);
   g.computeVertexNormals();
   return g;
-}
-
-/** Forma redondeada para faros/pilotos/calandra. */
-function roundedShape(pts: [number, number][], r: number) {
-  const s = new THREE.Shape();
-  const n = pts.length;
-  for (let i = 0; i < n; i++) {
-    const p = pts[i]!, prev = pts[(i - 1 + n) % n]!, next = pts[(i + 1) % n]!;
-    const d0 = Math.hypot(p[0] - prev[0], p[1] - prev[1]), d1 = Math.hypot(next[0] - p[0], next[1] - p[1]);
-    const rr = Math.min(r, d0 / 2, d1 / 2);
-    const a: [number, number] = [p[0] + ((prev[0] - p[0]) / d0) * rr, p[1] + ((prev[1] - p[1]) / d0) * rr];
-    const b: [number, number] = [p[0] + ((next[0] - p[0]) / d1) * rr, p[1] + ((next[1] - p[1]) / d1) * rr];
-    if (i === 0) s.moveTo(a[0], a[1]);
-    else s.lineTo(a[0], a[1]);
-    s.quadraticCurveTo(p[0], p[1], b[0], b[1]);
-  }
-  s.closePath();
-  return s;
 }
 
 /** Copia no indexada (sin aviso si ya lo es). */
@@ -337,18 +323,12 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
   // --- Materiales (reutilizados)
   // Pintura metalizada con barniz (clearcoat): única MeshPhysicalMaterial del coche.
   const paint = M(new THREE.MeshPhysicalMaterial({ color: 0x2456c8, metalness: 0.55, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06, envMap, envMapIntensity: 1 }));
-  const glass = M(new THREE.MeshStandardMaterial({ color: 0x1a2531, metalness: 0.2, roughness: 0.04, envMap, envMapIntensity: 1.6 }));
   const trim = M(new THREE.MeshStandardMaterial({ color: 0x15171b, metalness: 0.1, roughness: 0.65 }));
-  const chrome = M(new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 0.85, roughness: 0.28, envMap }));
+  const chrome = M(new THREE.MeshStandardMaterial({ color: 0x9ba1aa, metalness: 0.9, roughness: 0.3, envMap }));
   const tyre = M(new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.92 }));
-  const lampGlass = M(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0, roughness: 0.03, transparent: true, opacity: 0.28, envMap, envMapIntensity: 1.5, depthWrite: false }));
-  const headLamp = M(new THREE.MeshStandardMaterial({ color: 0xd8dde4, metalness: 0.6, roughness: 0.25, envMap, emissive: 0xfff3dc, emissiveIntensity: 0 }));
-  const tailLamp = M(new THREE.MeshStandardMaterial({ color: 0x3a0000, roughness: 0.3, emissive: 0xff0000, emissiveIntensity: 0.2, toneMapped: false }));
-  const blinkMatL = M(new THREE.MeshStandardMaterial({ color: 0x7a4a0a, roughness: 0.3, emissive: 0xffa21a, emissiveIntensity: 0 }));
-  const blinkMatR = blinkMatL.clone();
-  disposables.push(blinkMatR);
-  const reverse = M(new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.3, emissive: 0xffffff, emissiveIntensity: 0 }));
-  const cabinDark = M(new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.85 }));
+  const lights = createCarLights();
+  const cabPaint = M(new THREE.MeshPhysicalMaterial({ color: 0x2456c8, metalness: 0.55, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.05, envMap, envMapIntensity: 1 }));
+  const cabinDark = M(new THREE.MeshStandardMaterial({ color: 0x34373d, roughness: 0.85 }));
   const wheelRim = M(new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.6 }));
   const liner = M(new THREE.MeshStandardMaterial({ color: 0xb8b5ad, roughness: 0.95, emissive: 0x2a2926 }));
   const pillarMat = M(new THREE.MeshStandardMaterial({ color: 0x3a3c40, roughness: 0.9 }));
@@ -358,8 +338,7 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
     const obj = { space: 'object' as const, detail: 0 };
     // Pintura: micro-rayones que solo se notan en el brillo (rugosidad del barniz) y escamas metálicas.
     patchProjected(paint, lib.get('carpaint'), pg, { ...obj, tile: 0.55, albedo: 1.06, normal: 0.2, ao: 0, roughMul: 0.16, clearcoatScratch: 0.3 });
-    // Cristal sucio: velo de polvo y churretes (más mate donde hay suciedad).
-    patchProjected(glass, lib.get('glass'), pg, { ...obj, tile: 0.9, albedo: 1.16, normal: 0.25, ao: 0, roughMul: 0.4 });
+    patchProjected(cabPaint, lib.get('carpaint'), pg, { ...obj, tile: 0.55, albedo: 1.06, normal: 0.15, ao: 0, roughMul: 0.16, clearcoatScratch: 0.12 });
     patchProjected(tyre, lib.get('rubber'), pg, { ...obj, tile: 0.3, albedo: 1.45, normal: 1 });
     patchProjected(trim, lib.get('plastic'), pg, { ...obj, tile: 0.14, albedo: 1.25, normal: 0.7, roughMul: 0.95 });
     patchProjected(cabinDark, lib.get('plastic'), pg, { ...obj, tile: 0.1, albedo: 1.25, normal: 0.9, roughMul: 1.15, roughAdd: 0.08 });
@@ -367,6 +346,9 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
     patchProjected(pillarMat, lib.get('fabric'), pg, { ...obj, tile: 0.09, albedo: 1.2, normal: 0.9 });
     patchProjected(wheelRim, lib.get('leather'), pg, { ...obj, tile: 0.07, albedo: 1.3, normal: 0.9 });
   }
+
+  patchBody(paint, lights, AXLE, CAR.wheelRadius);
+  patchCabin(cabPaint, WS_TOP);
 
   // --- Carrocería inferior (capó, aletas, puertas, portón)
   const bodySecs: Section[] = [];
@@ -396,7 +378,7 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
 
   // --- Habitáculo: lunas con montantes y techo en color carrocería
   const cabSecs: Section[] = [];
-  const NC = 44;
+  const NC = 56;
   const z0 = -1.94, z1 = 0.97;
   for (let i = 0; i <= NC; i++) {
     const z = z0 + ((z1 - z0) * i) / NC;
@@ -404,85 +386,38 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
     const yt = Math.max(yb + 0.005, cabinTop(z));
     cabSecs.push({ z, yb, yt, wb: bodyW(z) - 0.03, wt: 0.66 });
   }
-  const cabGeo = G(loft(cabSecs, 28, 5, {
-    classify: (c, n, s) => {
-      const halfW = s.wb + (s.wt - s.wb) * Math.min(1, Math.max(0, (c.y - s.yb) / Math.max(0.01, s.yt - s.yb)));
-      const rel = Math.abs(c.x) / halfW;
-      if (n.y > 0.75 && c.z < WS_TOP - 0.03 && c.z > -1.3) return 0; // techo
-      if (c.z > WS_TOP - 0.05 && rel > 0.84 && c.y > s.yb + 0.04) return 0; // montante A
-      if (Math.abs(c.z + 0.42) < 0.06 && Math.abs(n.x) > 0.5) return 2; // montante B (negro)
-      if (c.z < -1.15 && rel > 0.72 && Math.abs(n.x) > 0.35) return 0; // montante C
-      if (c.y < s.yb + 0.035) return 2; // junquillo inferior
-      return 1; // luna
-    },
-  }));
-  mesh(cabGeo, [paint, glass, trim]);
+  mesh(G(loft(cabSecs, 48, 5, { sectionUv: true })), cabPaint);
 
-  // --- Paragolpes, calandra, taloneras y juntas del capó (plástico negro, una sola geometría)
+  // --- Taloneras, brazos de los retrovisores y tiradores (el resto de detalles los pinta el shader de la chapa)
   const trimParts: THREE.BufferGeometry[] = [];
-  const grille = new THREE.ExtrudeGeometry(roundedShape([[-0.42, -0.1], [0.42, -0.1], [0.36, 0.1], [-0.36, 0.1]], 0.05), { depth: 0.06, bevelEnabled: false, curveSegments: 4 });
-  grille.translate(0, 0.52, HALF_L - 0.045);
-  trimParts.push(grille);
-  const lowerLip = new THREE.BoxGeometry(1.1, 0.06, 0.1).translate(0, 0.42, HALF_L - 0.03);
-  trimParts.push(lowerLip);
-  const rearDiff = new THREE.BoxGeometry(1.2, 0.1, 0.08).translate(0, 0.45, -HALF_L - 0.0);
-  trimParts.push(rearDiff);
   for (const sx of [1, -1]) {
-    // Taloneras entre ruedas
-    trimParts.push(new THREE.BoxGeometry(0.05, 0.07, 2 * AXLE - 2 * ARCH_R - 0.1).translate(sx * 0.815, 0.27, 0));
-    // Brazo del retrovisor exterior
+    trimParts.push(new THREE.BoxGeometry(0.05, 0.07, 2 * AXLE - 2 * ARCH_R - 0.02).translate(sx * 0.84, 0.25, 0));
     trimParts.push(new THREE.BoxGeometry(0.16, 0.04, 0.08).translate(sx * 0.9, 0.97, 0.76));
-    // Junta capó-aleta (línea fina sobre el capó)
-    const gap = new THREE.BoxGeometry(0.012, 0.01, 1.05);
-    gap.rotateX(0.05);
-    gap.translate(sx * 0.66, bodyTop(1.5) + 0.03 * bump(0.66, 0.78, 0.07) + 0.018 * bump(0.66, 0.42, 0.06) + 0.002, 1.5);
-    trimParts.push(gap);
-    // Tiradores de puerta
-    trimParts.push(new THREE.BoxGeometry(0.03, 0.025, 0.16).translate(sx * 0.9, 0.86, 0.15));
-    trimParts.push(new THREE.BoxGeometry(0.03, 0.025, 0.16).translate(sx * 0.9, 0.88, -0.85));
-    // Juntas de las puertas (verticales)
-    for (const zj of [0.92, -0.4, -1.42]) trimParts.push(new THREE.BoxGeometry(0.012, bodyTop(zj) - bodyBottom(zj) - 0.08, 0.008).translate(sx * (bodyW(zj) + 0.002), (bodyTop(zj) + bodyBottom(zj)) / 2, zj));
+    for (const zh of [-0.25, -1.05]) trimParts.push(new THREE.CapsuleGeometry(0.011, 0.13, 3, 6).rotateX(Math.PI / 2).translate(sx * 0.892, 0.875, zh));
   }
-  // Junta delantera del capó
-  trimParts.push(new THREE.BoxGeometry(1.2, 0.01, 0.012).translate(0, bodyTop(2.0) - 0.005, 1.98));
   trimParts.forEach(stripUv);
   const trimGeo = G(mergeGeometries(trimParts.map((g) => ni(g)), false)!);
   trimParts.forEach((g) => g.dispose());
   mesh(trimGeo, trim);
-
-  // --- Faros y pilotos: carcasa cromada, lámpara emisiva y cristal
-  // Formas de faro y piloto; el lado derecho es la forma reflejada (no se escala la geometría, que invertiría las caras)
-  const HEAD_PTS: [number, number][] = [[-0.2, -0.05], [0.18, -0.07], [0.22, 0.06], [-0.16, 0.07]];
-  const TAIL_PTS: [number, number][] = [[-0.2, -0.05], [0.17, -0.06], [0.2, 0.05], [-0.18, 0.06]];
-  const shapeFor = (pts: [number, number][], sx: number, r: number) => roundedShape(sx > 0 ? pts : pts.map(([x, y]) => [-x, y] as [number, number]).reverse(), r);
-  const lamp = (front: boolean, sx: number, kind: 'inner' | 'cover') => {
-    const shape = shapeFor(front ? HEAD_PTS : TAIL_PTS, sx, front ? 0.04 : 0.03);
-    const g = kind === 'inner'
-      ? new THREE.ExtrudeGeometry(shape, { depth: 0.05, bevelEnabled: false, curveSegments: 4 })
-      : new THREE.ExtrudeGeometry(shape, { depth: 0.02, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.01, bevelSegments: 2, curveSegments: 4 });
-    if (!front) g.rotateY(Math.PI);
-    g.rotateY(front ? sx * 0.28 : -sx * 0.2);
-    const push = kind === 'cover' ? 0.02 : 0;
-    const z = front ? HALF_L - 0.035 + push : -HALF_L + 0.035 - push;
-    g.translate(sx * (front ? 0.47 : 0.55), front ? 0.64 : 0.76, z);
-    return g;
-  };
-  const heads = [1, -1].map((sx) => lamp(true, sx, 'inner'));
-  const covers = [1, -1].map((sx) => lamp(true, sx, 'cover'));
-  const tails = [1, -1].map((sx) => lamp(false, sx, 'inner'));
-  [...heads, ...covers, ...tails].forEach(stripUv);
-  mesh(G(mergeGeometries(heads.map((g) => ni(g)))!), headLamp, body, false);
-  mesh(G(mergeGeometries(covers.map((g) => ni(g)))!), lampGlass, body, false).renderOrder = 2;
-  mesh(G(mergeGeometries(tails.map((g) => ni(g)))!), tailLamp, body, false);
-  [...heads, ...covers, ...tails].forEach((g) => g.dispose());
-  // Intermitentes (delante, en el faro; detrás, en el piloto) y luz de marcha atrás
-  const blinkGeo = (sx: number) => mergeGeometries([
-    new THREE.BoxGeometry(0.08, 0.035, 0.03).translate(sx * 0.6, 0.58, HALF_L + 0.005),
-    new THREE.BoxGeometry(0.1, 0.04, 0.03).translate(sx * 0.6, 0.68, -HALF_L - 0.005),
-  ].map((g) => ni(stripUv(g))))!;
-  mesh(G(blinkGeo(1)), blinkMatL, body, false);
-  mesh(G(blinkGeo(-1)), blinkMatR, body, false);
-  mesh(G(stripUv(new THREE.BoxGeometry(0.12, 0.04, 0.03)).translate(-0.3, 0.68, -HALF_L - 0.005)), reverse, body, false);
+  // Interior de los pasos de rueda (se ve por el recorte de la chapa)
+  const wellGeo = mergeGeometries([1, -1].flatMap((sx) => [AXLE, -AXLE].flatMap((z) => [
+    ni(stripUv(new THREE.CylinderGeometry(ARCH_CUT + 0.012, ARCH_CUT + 0.012, 0.36, 24, 1, true).rotateZ(Math.PI / 2).translate(sx * 0.7, CAR.wheelRadius, z))),
+    ni(stripUv(new THREE.CircleGeometry(ARCH_CUT + 0.012, 24).rotateY(-sx * Math.PI / 2).translate(sx * 0.53, CAR.wheelRadius, z))),
+  ])))!;
+  {
+    // Solo la parte que tapa la chapa: por debajo de los bajos no debe asomar nada
+    const src = wellGeo.attributes.position!.array as Float32Array, keep: number[] = [];
+    for (let i = 0; i < src.length; i += 9) if (Math.min(src[i + 1]!, src[i + 4]!, src[i + 7]!) > 0.235) keep.push(...src.slice(i, i + 9));
+    wellGeo.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3));
+    wellGeo.deleteAttribute('normal');
+  }
+  mesh(G(wellGeo), M(new THREE.MeshBasicMaterial({ color: 0x050506, side: THREE.DoubleSide })), body, false);
+  // Matrículas
+  const plateTex = plateTexture();
+  disposables.push(plateTex);
+  const plateMat = M(new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.45 }));
+  mesh(G(new THREE.PlaneGeometry(0.46, 0.1).translate(0, 0.5, HALF_L + 0.026)), plateMat, body, false);
+  mesh(G(new THREE.PlaneGeometry(0.46, 0.1).rotateY(Math.PI).translate(0, 0.64, -HALF_L - 0.026)), plateMat, body, false);
 
   // --- Ruedas: neumático (perfil de revolución) + llanta de 5 radios + disco de freno
   const R = CAR.wheelRadius;
@@ -587,6 +522,31 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
   cluster.rotation.set(0.3, Math.PI, 0);
   interior.add(cluster);
   let clusterKey = '';
+  // Pantalla central (navegador), aireadores, moldura y pomo del cambio
+  const screenCanvas = document.createElement('canvas');
+  screenCanvas.width = 256;
+  screenCanvas.height = 144;
+  const screenCtx = screenCanvas.getContext('2d')!;
+  const screenTex = new THREE.CanvasTexture(screenCanvas);
+  screenTex.colorSpace = THREE.SRGBColorSpace;
+  disposables.push(screenTex);
+  const screen = new THREE.Mesh(G(new THREE.PlaneGeometry(0.235, 0.132)), M(new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false })));
+  screen.position.set(-0.02, 1.0, 0.6);
+  screen.rotation.order = 'YXZ';
+  screen.rotation.set(0.2, Math.PI + 0.22, 0);
+  const bezel = new THREE.Mesh(G(stripUv(new THREE.BoxGeometry(0.255, 0.152, 0.018))), cabinDark);
+  bezel.quaternion.copy(screen.quaternion);
+  bezel.position.copy(screen.position).add(new THREE.Vector3(0, 0, -0.011).applyQuaternion(screen.quaternion));
+  interior.add(screen, bezel);
+  const vents = [0.72, -0.3, -0.7];
+  mesh(G(mergeGeometries(vents.map((x) => ni(stripUv(new THREE.BoxGeometry(0.15, 0.056, 0.05).translate(x, 0.95, 0.6)))))!), wheelRim, interior, false);
+  mesh(G(mergeGeometries([
+    ...vents.flatMap((x) => [-0.016, 0, 0.016].map((dy) => ni(stripUv(new THREE.BoxGeometry(0.132, 0.003, 0.004).translate(x, 0.95 + dy, 0.573))))),
+    // Moldura metálica a lo ancho del salpicadero
+    ni(stripUv(new THREE.BoxGeometry(1.42, 0.007, 0.006).translate(0, 0.925, 0.36))),
+    ni(stripUv(new THREE.CylinderGeometry(0.008, 0.008, 0.17, 8).rotateX(-0.25).translate(0, 0.87, 0.02))),
+  ])!), chrome, interior, false);
+  mesh(G(stripUv(new THREE.SphereGeometry(0.028, 14, 10)).scale(1, 1.15, 1).translate(0, 0.965, -0.005)), wheelRim, interior, false);
 
   // Volante (rota con la dirección: teclado, mando o inclinación del dispositivo)
   const wheelPivot = new THREE.Group();
@@ -724,7 +684,6 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
   rightMirror.traverse((o) => o.layers.set(INTERIOR_LAYER));
 
   // ------------------------------------------------------------ actualización
-  const ON_HEAD = 2.2;
   const susp = { pitch: 0, pitchV: 0, roll: 0, rollV: 0, lastV: 0, acc: 0 };
   let vib = 0, vibT = 0;
   return {
@@ -762,13 +721,13 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
       // Volante: gira con la dirección y tiembla un poco si el motor se ahoga.
       sw.rotation.z = -s.steerAngle * 14 * 0.5 + Math.sin(vibT * 71) * 0.012 * vib; // desmultiplicación ~14:1, mostrada a la mitad
       const on = s.lights === 'cortas' || s.lights === 'largas';
-      headLamp.emissiveIntensity = on ? (s.lights === 'largas' ? ON_HEAD * 1.3 : ON_HEAD) : s.lights === 'posicion' ? 0.25 : 0;
-      tailLamp.emissiveIntensity = s.brake > 0.05 ? 1 : s.lights === 'apagadas' ? 0.08 : 0.45;
+      lights.uHead.value = on ? (s.lights === 'largas' ? 1.4 : 1) : s.lights === 'posicion' ? 0.2 : 0;
+      lights.uTail.value = s.brake > 0.05 ? 1 : s.lights === 'apagadas' ? 0.06 : 0.4;
       const lOn = blinkOn && (s.blinker === 'izquierda' || s.blinker === 'emergencia');
       const rOn = blinkOn && (s.blinker === 'derecha' || s.blinker === 'emergencia');
-      blinkMatL.emissiveIntensity = lOn ? 2.5 : 0;
-      blinkMatR.emissiveIntensity = rOn ? 2.5 : 0;
-      reverse.emissiveIntensity = s.gear === 'R' ? 1.5 : 0;
+      lights.uBlinkL.value = lOn ? 1 : 0;
+      lights.uBlinkR.value = rOn ? 1 : 0;
+      lights.uReverse.value = s.gear === 'R' ? 1 : 0;
       beam.visible = on && darkness > 0.05;
       beamMat.opacity = (s.lights === 'largas' ? 0.75 : 0.55) * darkness;
 
@@ -796,6 +755,10 @@ export function buildCar(shadows: boolean, envMap: THREE.Texture | null = null, 
     },
     kick(amount) {
       susp.pitchV += amount;
+    },
+    drawScreen(draw) {
+      draw(screenCtx, 256, 144);
+      screenTex.needsUpdate = true;
     },
     setVibration(k) {
       vib = k;

@@ -11,6 +11,13 @@ export class EngineSound {
   private filter: BiquadFilterNode | null = null;
   private gain: GainNode | null = null;
 
+  /** Ruido de fondo (una sola fuente en bucle, tres filtros): rodadura y viento, lluvia y chirrido. */
+  private noise: AudioBufferSourceNode | null = null;
+  private road: { f: BiquadFilterNode; g: GainNode } | null = null;
+  private rain: GainNode | null = null;
+  private squeal: GainNode | null = null;
+  private blinkOn = false;
+
   constructor(private enabled: boolean, private volume: number) {}
 
   unlock() {
@@ -36,6 +43,7 @@ export class EngineSound {
         filter.connect(gain).connect(ctx.destination);
         o1.start();
         o2.start();
+        this.addNoise(ctx);
         this.ctx = ctx;
         this.osc1 = o1;
         this.osc2 = o2;
@@ -45,6 +53,62 @@ export class EngineSound {
       void this.ctx.resume();
     } catch {
       this.ctx = null;
+    }
+  }
+
+  private addNoise(ctx: AudioContext) {
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const branch = (type: BiquadFilterType, freq: number, q: number) => {
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      src.connect(f).connect(g).connect(ctx.destination);
+      return { f, g };
+    };
+    this.road = branch('lowpass', 200, 0.5);
+    this.rain = branch('bandpass', 3800, 0.5).g;
+    this.squeal = branch('bandpass', 1150, 14).g;
+    src.start();
+    this.noise = src;
+  }
+
+  /** Clic del relé de los intermitentes. */
+  private tick(high: boolean) {
+    const ctx = this.ctx!, t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square';
+    o.frequency.value = high ? 1500 : 1100;
+    g.gain.setValueAtTime(0.03 * this.volume, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.025);
+    o.connect(g).connect(ctx.destination);
+    o.start(t);
+    o.stop(t + 0.03);
+  }
+
+  /**
+   * Ambiente: rodadura y viento según la velocidad (m/s), lluvia, chirrido de
+   * neumáticos (0–1), relé de los intermitentes y si se oye desde dentro.
+   */
+  ambient(a: { speed: number; rain: boolean; skid: number; blink: boolean; inside: boolean }) {
+    if (!this.ctx || !this.road || !this.rain || !this.squeal) return;
+    const t = this.ctx.currentTime, v = this.volume;
+    const k = Math.min(1, a.speed / 33);
+    this.road.f.frequency.setTargetAtTime((a.inside ? 160 : 260) + k * (a.inside ? 520 : 1300), t, 0.15);
+    this.road.g.gain.setTargetAtTime(k ** 1.3 * (a.rain ? 0.2 : 0.15) * v, t, 0.15);
+    this.rain.gain.setTargetAtTime(a.rain ? (a.inside ? 0.035 : 0.055) * v : 0, t, 0.3);
+    this.squeal.gain.setTargetAtTime(a.skid * (a.rain ? 0.25 : 0.8) * v, t, 0.04);
+    if (a.blink !== this.blinkOn) {
+      this.blinkOn = a.blink;
+      if (a.inside) this.tick(a.blink);
     }
   }
 
@@ -95,6 +159,7 @@ export class EngineSound {
     try {
       this.osc1?.stop();
       this.osc2?.stop();
+      this.noise?.stop();
       void this.ctx?.close();
     } catch {
       /* ya cerrado */

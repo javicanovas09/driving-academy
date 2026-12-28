@@ -15,9 +15,10 @@ import { getWorldMap } from './world/map';
 import { getSignals } from './world/signals';
 import { getLaneGraph } from './traffic/lanes';
 import { ADVICE, type Severity } from './rules/evaluation';
-import { loadRecent, MAX_SEED, pickRandom, saveRecent, scenarioFrom, type Scenario } from './scenario';
+import { loadRecent, MAX_SEED, pickRandom, saveRecent, scenarioFrom, WEATHER_LABEL, type Scenario } from './scenario';
 import { ZONES, type ZoneId } from './world/zones';
 import { Hud } from './hud/Hud';
+import { Minimap } from './hud/MapPanel';
 import { TouchControls } from './hud/TouchControls';
 import { KEY_HELP } from './input/input';
 import { loadPbr } from './world/pbr/library';
@@ -273,9 +274,10 @@ function SimView({ mode, onRestart }: { mode: SimMode; onRestart: () => void }) 
         </div>
       )}
       {hud && started && <Hud h={hud} />}
+      {sim && started && mode.kind !== 'examen' && !touch && <Minimap sim={sim} />}
       {hud && started && hud.scenario && (
         <div className="sim-scenario" aria-label="Escenario">
-          {hud.zoneNow ?? hud.scenario.zone} · semilla <b className="num">{hud.scenario.seed}</b> · {hud.scenario.weather}
+          {hud.zoneNow ?? hud.scenario.zone} · semilla <b className="num">{hud.scenario.seed}</b> · {WEATHER_LABEL[hud.weather]}
         </div>
       )}
       {started && hud?.weather === 'lluvia' && <div className="sim-rain" aria-hidden="true" />}

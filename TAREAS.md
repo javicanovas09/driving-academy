@@ -248,3 +248,18 @@ Leyenda: ✅ hecho y verificado · 🔄 en curso · ⏳ pendiente
 - [x] Botón ARRANCAR y embrague táctil más grandes.
 - [x] Examen: falta con zona, momento y causa; deficiente en un cruce con vehículos acercándose.
 - [ ] Sin probar conduciendo con teclado o pantalla táctil de principio a fin: la comprobación en el navegador fue con un calado provocado por script.
+
+## Mejora: gráficos y simulador (diciembre de 2026)
+
+- [x] Coche del alumno: carrocería lisa con pasos de rueda recortados; lunas, juntas, calandra, faros y pilotos dibujados por píxel en el shader (`render/carPaint.ts`). Matrícula ficticia.
+- [x] Tráfico: tres carrocerías (utilitario, berlina, monovolumen) con ruedas que giran y cabeceo en las cuestas (`render/lowpoly.ts`).
+- [x] Peatones articulados (piernas y brazos al paso), con distinta piel, ropa y altura.
+- [x] Árboles con hojas, coníferas por capas y balanceo con el viento; copa simplificada a lo lejos y en calidad Baja.
+- [x] Cielo con nubes que se mueven, sol y cobertura según el tiempo (`world/sky.ts`).
+- [x] Asfalto más claro y con menos grietas, hierba menos saturada, escaparates y grava más creíbles.
+- [x] Interior: pantalla central con mapa, aireadores, moldura y pomo.
+- [x] Minimapa en conducción libre y lecciones (no en el examen ni con controles táctiles).
+- [x] Sonido: rodadura y viento, lluvia, chirrido de neumáticos y relé de los intermitentes.
+- [x] Paneles recolocados: el cuadro ya no tapa la trasera del coche ni se pisan zona, semáforo y examen.
+- [x] Coste medido (render sincronizado con la GPU, 1280 × 720 a ×1,5): entre 0,6 y 1,4 ms más por fotograma que antes; peor caso 11,9 ms en Alto (límite para 60 FPS: 16,6 ms).
+- [ ] Sin probar en iPad o móvil real, ni escuchado el sonido (solo comprobado que no da errores).

@@ -89,7 +89,7 @@ export function Hud({ h }: { h: HudState }) {
         {h.showFps && <span> · ×{h.pixelRatio.toFixed(2)} · {h.drawCalls} dibujos{h.texStep > 0 ? ` · texturas −${h.texStep}` : ''}</span>}
       </div>
 
-      <div className="hud-dash">
+      <div className={`hud-dash ${h.camera === 'primera' ? 'compact' : ''}`}>
         <div className="hud-tells" aria-label="Testigos">
           <span className={`tell arrow ${blinkL ? 'on green' : ''}`} title="Intermitente izquierdo">◀</span>
           <span className={`tell ${!h.engineOn ? 'on red' : h.lug > 0.4 ? 'on amber' : ''}`} title={h.stalled ? 'Motor calado' : 'Motor apagado'}>⚡</span>

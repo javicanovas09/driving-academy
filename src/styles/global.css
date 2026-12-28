@@ -445,3 +445,45 @@ input[type='range'] { accent-color: var(--blue); width: 160px; }
 .sim-loading-box { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(320px, 80vw); }
 .sim-loading-bar { width: 100%; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .sim-loading-bar span { display: block; height: 100%; background: var(--blue); border-radius: 999px; transition: width 0.15s linear; }
+
+/* --- Minimapa y orden de los paneles (que ninguno tape a otro) --- */
+.hud-map { position: absolute; left: 12px; bottom: 12px; z-index: 3; width: 150px; height: 150px; border-radius: 50%; border: 2px solid var(--line-2); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); pointer-events: none; }
+.hud-road > div:last-child { min-width: 0; }
+.sim-scenario { top: 78px; }
+.hud-ahead { top: 110px; }
+.sim-session { top: 94px; }
+/* Cuadro compacto: en vista interior deja ver el del coche; en exterior va a la esquina y no tapa la trasera */
+.hud-dash { width: min(290px, calc(100% - 24px)); padding: 7px 12px 9px; background: rgba(7, 9, 15, 0.66); }
+.hud-dash .hud-gauge { max-width: 88px; }
+.hud-dash .gear-big { font-size: 30px; }
+.hud-dash .hud-tells { font-size: 12px; }
+.hud-dash .pedals { height: 34px; }
+@media (min-width: 761px) and (min-height: 501px) {
+  .sim-root:not(:has(.touch-layer)) .hud-dash:not(.compact) { left: auto; right: 12px; transform: none; }
+}
+@media (max-width: 1130px) {
+  .sim-root:has(.sim-session) .hud-msgs { left: 12px; transform: none; top: 160px; width: min(520px, calc(100% - min(290px, 40vw) - 36px)); }
+}
+@media (max-width: 760px) { .hud-map { width: 104px; height: 104px; } }
+@media (max-width: 760px) and (orientation: portrait) {
+  .hud-map { top: 250px; bottom: auto; left: auto; right: 12px; }
+  .hud-dash { top: 110px; }
+  .hud-ahead { top: auto; }
+  .sim-session { top: auto; }
+  .sim-root:has(.sim-session) .hud-msgs { width: calc(100% - 24px); top: 318px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .hud-map { display: none; }
+  .sim-scenario { top: 56px; }
+  .hud-ahead { top: 82px; }
+  .sim-session { top: 78px; }
+}
+@media (min-width: 761px) and (min-height: 501px) { .sim-session { font-size: 12px; padding: 8px 10px; } .sim-session ul { gap: 2px; margin-top: 5px; } }
+@media (max-width: 760px) and (orientation: portrait) { .hud-dash { width: min(340px, calc(100% - 24px)); } }
+@media (max-height: 500px) and (orientation: landscape) {
+  .hud-dash { width: min(236px, 27vw); padding: 4px 8px 6px; }
+  .hud-dash .gear-big { font-size: 24px; }
+  .sim-scenario { top: 68px; font-size: 11px; }
+  .hud-ahead { top: 94px; }
+  .hud-msgs { left: 53%; }
+}

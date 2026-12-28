@@ -29,6 +29,7 @@ import { Evaluator } from './rules/evaluation';
 import type { Session, SessionSetup, SessionView } from './lessons/session';
 import { closestOnObb, PARKED_CARS, type Pose } from './world/map';
 import { RPM_PER_RADS, totalRatio } from './vehicle/specs';
+import { drawMinimap, type MapView } from './hud/mapDraw';
 import type { PbrLibrary } from './world/pbr/library';
 import { createPbrGlobals, type PbrGlobals } from './world/pbr/shader';
 import { AdaptiveQuality, LEVEL_LABEL, LEVEL_SPEC, type QualityChange, type QualityLevel } from './render/quality';
@@ -103,11 +104,11 @@ export interface HudState {
 }
 
 /** Aspecto de cada tipo de tiempo (solo visual; la física no cambia). */
-const WEATHER_LOOK: Record<Weather, { sun: number; hemi: number; fogNear: number; fogFar: number; color: number; tint: number; wet: number }> = {
-  despejado: { sun: 2.9, hemi: 1.45, fogNear: Infinity, fogFar: Infinity, color: 0xdbe6ef, tint: 0xffffff, wet: 0 },
-  nublado: { sun: 1.3, hemi: 1.75, fogNear: 180, fogFar: 600, color: 0xc4cbd2, tint: 0xc2c8ce, wet: 0 },
-  lluvia: { sun: 0.9, hemi: 1.55, fogNear: 60, fogFar: 330, color: 0xa9b2ba, tint: 0x9aa3ab, wet: 1 },
-  niebla: { sun: 0.8, hemi: 1.6, fogNear: 8, fogFar: 140, color: 0xc7cbcf, tint: 0xc7cbcf, wet: 0.4 },
+const WEATHER_LOOK: Record<Weather, { sun: number; hemi: number; fogNear: number; fogFar: number; color: number; tint: number; wet: number; clouds: number }> = {
+  despejado: { sun: 2.9, hemi: 1.45, fogNear: Infinity, fogFar: Infinity, color: 0xdbe6ef, tint: 0xffffff, wet: 0, clouds: 0.42 },
+  nublado: { sun: 1.3, hemi: 1.75, fogNear: 180, fogFar: 600, color: 0xc4cbd2, tint: 0xc2c8ce, wet: 0, clouds: 0.85 },
+  lluvia: { sun: 0.9, hemi: 1.55, fogNear: 60, fogFar: 330, color: 0xa9b2ba, tint: 0x9aa3ab, wet: 1, clouds: 1 },
+  niebla: { sun: 0.8, hemi: 1.6, fogNear: 8, fogFar: 140, color: 0xc7cbcf, tint: 0xc7cbcf, wet: 0.4, clouds: 1 },
 };
 /** Capacidad de la reserva de agentes y fracción activa según el nivel de calidad. */
 const AGENTS = { cars: 48, highway: 12, peds: 54 };
@@ -214,6 +215,7 @@ export class Simulation {
 
   private pbrG: PbrGlobals;
   private texStep = 0;
+  private screenAt = 0;
 
   /** `lib`: texturas PBR ya generadas en la pantalla de carga (la simulación no crea ninguna al conducir). */
   constructor(canvas: HTMLCanvasElement, private container: HTMLElement, settings: Settings, private lib: PbrLibrary, private cb: SimCallbacks = {}, spawnId = 'centro', readonly session: Session | null = null, scenario: Scenario | null = null) {
@@ -382,8 +384,23 @@ export class Simulation {
     }
     this.messages = this.messages.filter((m) => m.until > this.clock);
     this.sound.update(this.vehicle.rpm, this.vehicle.throttle, this.vehicle.engineOn && !this.paused);
+    if (!this.paused) this.ambience();
     this.render();
   };
+
+  /** Sonido ambiente: rodadura, lluvia, chirrido al frenar a fondo o apurar una curva, e intermitentes. */
+  private ambience() {
+    const v = this.vehicle, speed = Math.abs(v.v);
+    const lateral = Math.abs((speed * speed * Math.tan(v.steerAngle)) / CAR.wheelbase);
+    const skid = speed < 3 ? 0 : Math.min(1, Math.max(0, (v.brake - 0.88) * 8, (lateral - CAR.maxLateralAccel * 0.92) * 0.6));
+    this.sound.ambient({ speed, rain: this.weather === 'lluvia', skid, blink: v.blinker !== 'ninguno' && Math.floor(this.clock * 3) % 2 === 0, inside: this.cameraMode === 'primera' });
+  }
+
+  /** Posición para el minimapa. */
+  mapView(): MapView {
+    const v = this.vehicle;
+    return { x: v.x, z: v.z, heading: v.heading, speed: Math.abs(v.v) };
+  }
 
   /** FPS reales cada segundo y calidad adaptativa. Una pausa larga (pestaña oculta) no cuenta. */
   private measure(now: number, raw: number) {
@@ -465,7 +482,7 @@ export class Simulation {
     this.hemi.intensity = look.hemi;
     (this.scene.background as THREE.Color).setHex(look.color);
     (this.scene.fog as THREE.Fog).color.setHex(look.color);
-    this.world.setWeather(look.tint, look.wet);
+    this.world.setWeather(look.tint, look.wet, look.clouds);
     this.applyFog();
   }
 
@@ -978,10 +995,16 @@ export class Simulation {
     this.car.setVibration(rough);
     this.input.vibration = rough;
     this.car.update(v, blinkOn, this.paused ? 0.001 : fdt);
+    this.world.setTime(this.clock);
     this.trafficRender.update(this.traffic, this.traffic.enabled ? this.peds : null, this.worldT, blinkOn);
     this.car.root.updateMatrixWorld();
     const first = this.cameraMode === 'primera';
     this.car.setInteriorVisible(first);
+    // Navegador del salpicadero: 6 veces por segundo y solo en vista interior
+    if (first && this.clock >= this.screenAt) {
+      this.screenAt = this.clock + 0.16;
+      this.car.drawScreen((ctx, w, h) => drawMinimap(ctx, w, h, this.map, this.mapView()));
+    }
     this.mirrors.setInterior(first);
     const cam = this.camera;
     const look = this.input.look;

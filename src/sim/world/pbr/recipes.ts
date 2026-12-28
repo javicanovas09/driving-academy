@@ -59,7 +59,7 @@ function asphalt(N: number): PbrMaps {
   const macro2 = fbm(N, 2, 4, r);
   const region = fbm(N, 4, 4, r);
   const web = voronoi(N, 7, r); // piel de cocodrilo (grietas de Voronoi)
-  const cracks = branchingCracks(N, r, 5, Math.max(0.8, N / 520));
+  const cracks = branchingCracks(N, r, 2, Math.max(0.7, N / 760));
   // Baches y manchas de aceite/goma
   const holes = new Float32Array(N * N), oil = new Float32Array(N * N);
   for (let k = 0; k < 3; k++) stamp(holes, N, r() * N, r() * N, N * (0.022 + r() * 0.02), 1, 'max', 0.3);
@@ -77,7 +77,7 @@ function asphalt(N: number): PbrMaps {
   }
   const crack = new Float32Array(N * N), h = new Float32Array(N * N);
   for (let i = 0; i < h.length; i++) {
-    const webC = (1 - smooth(0.0, 0.022, web.edge[i]!)) * smooth(0.56, 0.7, region[i]!);
+    const webC = (1 - smooth(0.0, 0.013, web.edge[i]!)) * smooth(0.74, 0.86, region[i]!);
     const c = Math.max(cracks[i]!, webC) * (1 - patch[i]!);
     crack[i] = c;
     const stone = 1 - smooth(0.15, 0.6, stones.f1[i]!);
@@ -87,10 +87,10 @@ function asphalt(N: number): PbrMaps {
   return assemble(N, h, 5.5, 5, (i, _x, _y, o) => {
     const stone = 1 - smooth(0.15, 0.6, stones.f1[i]!);
     const bright = stones.id[i]! > 0.82 ? stone * 0.16 : stones.id[i]! < 0.15 ? -stone * 0.07 : 0;
-    let v = 0.3 + (grain[i]! - 0.5) * 0.13 + (macro[i]! - 0.5) * 0.14 + bright;
+    let v = 0.415 + (grain[i]! - 0.5) * 0.13 + (macro[i]! - 0.5) * 0.14 + bright;
     v *= 1 - patch[i]! * 0.2;
     v *= 1 - oil[i]! * 0.38;
-    v *= 1 - crack[i]! * 0.7;
+    v *= 1 - crack[i]! * 0.5;
     v *= 1 - holes[i]! * 0.45;
     v *= 1 - seal[i]! * 0.6;
     const warm = (macro2[i]! - 0.5) * 0.025;
@@ -217,8 +217,8 @@ function dirt(N: number): PbrMaps {
 
 function gravel(N: number): PbrMaps {
   const r = rng(707);
-  const big = voronoi(N, 34, r);
-  const small = voronoi(N, 90, r);
+  const big = voronoi(N, 62, r);
+  const small = voronoi(N, 140, r);
   const fine = fbm(N, N / 4, 2, r);
   const macro = fbm(N, 3, 4, r);
   const h = new Float32Array(N * N);
@@ -230,8 +230,8 @@ function gravel(N: number): PbrMaps {
   return assemble(N, h, 6, 7, (i, _x, _y, o) => {
     const gap = 1 - smooth(0.0, 0.1, Math.min(big.edge[i]!, small.edge[i]! * 1.6));
     const id = big.id[i]!;
-    const lum = (0.5 + id * 0.3 + (fine[i]! - 0.5) * 0.12 + (macro[i]! - 0.5) * 0.1) * (1 - gap * 0.6);
-    const warm = (id - 0.5) * 0.08;
+    const lum = (0.5 + id * 0.3 + (fine[i]! - 0.5) * 0.12 + (macro[i]! - 0.5) * 0.1) * (1 - gap * 0.45);
+    const warm = 0.035 + (id - 0.5) * 0.08;
     o[0] = lum + warm;
     o[1] = lum + warm * 0.5;
     o[2] = lum - warm;

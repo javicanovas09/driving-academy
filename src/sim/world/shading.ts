@@ -150,7 +150,7 @@ export function patchWorldMaterial(mat: THREE.Material, kind: Kind, u: WorldUnif
             vec3 g = vec3(0.78);
           #endif
           // Tierra, con grava donde el ruido lo dice
-          vec3 d = mix(texture2D(uDirt, uvA * 1.7).rgb, texture2D(uGravel, uvB * 2.3).rgb, smoothstep(0.5, 0.75, m) * 0.85);
+          vec3 d = mix(texture2D(uDirt, uvA * 1.7).rgb, texture2D(uGravel, uvB * 4.5).rgb * vec3(0.86, 0.79, 0.68), smoothstep(0.5, 0.75, m) * 0.85);
           float s = texture2D(uSplat, (vWXZ - uSplatRect.xy) * uSplatRect.zw).r;
           // Calvas de tierra sueltas en el campo y borde irregular de los arcenes.
           float w = smoothstep(0.42, 0.62, s + (m2 - 0.5) * 0.55 + smoothstep(0.78, 0.92, m) * 0.6);
